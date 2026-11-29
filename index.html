@@ -201,14 +201,14 @@ footer .card{border-top:0;padding:0;margin-top:12px}
   <div id="viewPlayers" role="tabpanel" aria-labelledby="tabPlayers" class="hidden">
     <section class="card">
       <div class="top">
-        <h2 style="margin:0">Everyone who has played</h2>
+        <h2 style="margin:0">Everyone in the league</h2>
         <span id="playerCount" class="tag">0 players</span>
       </div>
-      <p class="note" style="margin-top:8px">A night counts once the teams for that Monday have been drawn.</p>
+      <p class="note" style="margin-top:8px">Everyone who has signed up for any Monday. A night counts as played once the teams for that Monday have been drawn.</p>
       <p id="ldHint2" class="note hidden">Organizer: tick “Long driver” under a name, then pick a rank (1 = longest). The draw spreads long drivers across the teams, and if there are more of them than teams the lowest ranked double up.</p>
       <div class="cols"><span>Player</span><span>Nights played</span></div>
       <ul id="playerList" class="roster players"></ul>
-      <p id="playersEmpty" class="empty hidden">No one has played yet. Names appear here after the first Monday’s teams are drawn.</p>
+      <p id="playersEmpty" class="empty hidden">No one has signed up yet. Names appear here as soon as they join a Monday.</p>
       <div id="playersMsg" class="msg" role="status"></div>
     </section>
   </div>
@@ -300,7 +300,11 @@ function renderPlayers(){
     var li=document.createElement("li");
     var w=document.createElement("div");w.className="who";
     var nm=document.createElement("span");nm.textContent=p.name;w.appendChild(nm);
-    var last=document.createElement("small");last.textContent="Last played "+when(p.last_played,false);w.appendChild(last);
+    var last=document.createElement("small");
+    var bits=[];
+    if(p.last_played)bits.push("Last played "+when(p.last_played,false)+".");
+    if(p.next_date)bits.push("Signed up for "+when(p.next_date,false)+".");
+    last.textContent=bits.join(" ");w.appendChild(last);
     if(isOrganizer){
       w.appendChild(ldControls(p.name));
     }
