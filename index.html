@@ -82,6 +82,11 @@ button:disabled{opacity:.45;cursor:default}
 .num{flex:none;width:2ch;text-align:right;font:600 1.15rem/1 var(--display);color:var(--mute)}
 .who{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:600;font-size:1.08rem}
 .who small{display:block;font-weight:400;color:var(--mute);font-size:.88rem}
+.ldbox{display:flex;align-items:center;gap:8px;margin:2px 0 0;padding:6px 0;font-size:.9rem;font-weight:400;color:var(--mute);cursor:pointer}
+.ldwrap{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.ldrank{width:auto;min-width:0;height:34px;padding:0 28px 0 10px;margin:0;font-size:.9rem}
+.ldbox input{width:20px;height:20px;margin:0;padding:0;border:0;box-shadow:none;accent-color:var(--ink);cursor:pointer}
+.ldbox input:focus-visible{outline:2px solid var(--ink);outline-offset:2px;box-shadow:none}
 .tag{font:600 .95rem var(--body);color:var(--mute)}
 #count::after{content:" playing"}
 h2 #count{display:block;margin-top:4px}
@@ -171,6 +176,7 @@ footer .card{border-top:0;padding:0;margin-top:12px}
       <h2 style="margin:0"><span id="rosterTitle">Roster</span> <span id="count" class="tag">0</span></h2>
       <button class="ghost" id="copy">Copy list</button>
     </div>
+    <p id="ldHint" class="note hidden" style="margin:8px 0 0">Organizer: tick “Long driver” under a name, then pick a rank (1 = longest). The draw spreads long drivers across the teams, and if there are more of them than teams the lowest ranked double up.</p>
     <ul id="roster" class="roster" style="margin-top:8px"></ul>
     <p id="empty" class="empty" style="margin-top:8px">No one has signed up for this date yet. Be the first!</p>
     <div id="rosterMsg" class="msg" role="status"></div>
@@ -199,6 +205,7 @@ footer .card{border-top:0;padding:0;margin-top:12px}
         <span id="playerCount" class="tag">0 players</span>
       </div>
       <p class="note" style="margin-top:8px">A night counts once the teams for that Monday have been drawn.</p>
+      <p id="ldHint2" class="note hidden">Organizer: tick “Long driver” under a name, then pick a rank (1 = longest). The draw spreads long drivers across the teams, and if there are more of them than teams the lowest ranked double up.</p>
       <div class="cols"><span>Player</span><span>Nights played</span></div>
       <ul id="playerList" class="roster players"></ul>
       <p id="playersEmpty" class="empty hidden">No one has played yet. Names appear here after the first Monday’s teams are drawn.</p>
@@ -262,7 +269,7 @@ function when(s,long){
   var p=s.split("-"),d=new Date(+p[0],+p[1]-1,+p[2]);
   return d.toLocaleDateString(undefined,long?{weekday:"long",month:"long",day:"numeric"}:{month:"short",day:"numeric"});
 }
-var DATES=[],sel=null,rows=[],mine={},isOrganizer=false,datesLoaded=false,cutoffs={},teams={},allPlayers=[];
+var DATES=[],sel=null,rows=[],mine={},isOrganizer=false,datesLoaded=false,cutoffs={},teams={},allPlayers=[],longDrivers={};
 
 /* The draw: signups close and teams are drawn one hour before play.
    The database enforces this; the page only reflects it. */
@@ -294,11 +301,61 @@ function renderPlayers(){
     var w=document.createElement("div");w.className="who";
     var nm=document.createElement("span");nm.textContent=p.name;w.appendChild(nm);
     var last=document.createElement("small");last.textContent="Last played "+when(p.last_played,false);w.appendChild(last);
+    if(isOrganizer){
+      w.appendChild(ldControls(p.name));
+    }
     var n=document.createElement("div");n.className="nights";n.textContent=p.nights;
     li.appendChild(w);li.appendChild(n);ul.appendChild(li);
   });
   $("playerCount").textContent=allPlayers.length+(allPlayers.length===1?" player":" players");
   show($("playersEmpty"),allPlayers.length===0);
+}
+function normKey(n){return String(n||"").trim().replace(/\s+/g," ").toLowerCase()}
+async function loadLongDrivers(){
+  var r=await sb.from("long_drivers").select("name_key,rank");
+  longDrivers={};
+  if(!r.error)(r.data||[]).forEach(function(x){longDrivers[x.name_key]={rank:x.rank||null}});
+}
+function ldControls(name){
+  var key=normKey(name),cur=longDrivers[key];
+  var wrap=document.createElement("div");wrap.className="ldwrap";
+  var lab=document.createElement("label");lab.className="ldbox";
+  var cb=document.createElement("input");cb.type="checkbox";cb.checked=!!cur;
+  cb.onchange=function(){toggleLongDriver(name,cb.checked)};
+  lab.appendChild(cb);lab.appendChild(document.createTextNode("Long driver"));
+  wrap.appendChild(lab);
+  if(cur){
+    var sel2=document.createElement("select");sel2.className="ldrank";sel2.setAttribute("aria-label","Long drive rank for "+name);
+    var o0=document.createElement("option");o0.value="";o0.textContent="No rank";sel2.appendChild(o0);
+    for(var i=1;i<=12;i++){var o=document.createElement("option");o.value=i;o.textContent=i===1?"1 (longest)":String(i);sel2.appendChild(o)}
+    sel2.value=cur.rank?String(cur.rank):"";
+    sel2.onchange=function(){setLongRank(name,sel2.value?parseInt(sel2.value,10):null)};
+    wrap.appendChild(sel2);
+  }
+  return wrap;
+}
+async function setLongRank(name,rank){
+  var key=normKey(name),m=$("viewPlayers").classList.contains("hidden")?$("rosterMsg"):$("playersMsg");
+  var res=await sb.from("long_drivers").update({rank:rank}).eq("name_key",key);
+  if(res.error){
+    m.className="msg err";m.textContent="Couldn’t save that rank. Make sure you’re signed in as the organizer and have run the latest supabase.sql.";
+    await loadLongDrivers();render();renderPlayers();return;
+  }
+  longDrivers[key]={rank:rank};
+  m.className="msg";m.textContent=rank?name+" is now long driver #"+rank+".":name+" has no long drive rank.";
+  render();renderPlayers();
+}
+async function toggleLongDriver(name,on){
+  var key=normKey(name),m=$("viewPlayers").classList.contains("hidden")?$("rosterMsg"):$("playersMsg");
+  var res=on?await sb.from("long_drivers").insert({name_key:key}):await sb.from("long_drivers").delete().eq("name_key",key);
+  if(res.error&&res.error.code!=="23505"){
+    m.className="msg err";m.textContent="Couldn’t save that. Make sure you’re signed in as the organizer.";
+    await loadLongDrivers();render();renderPlayers();return;
+  }
+  if(on)longDrivers[key]={rank:null};else delete longDrivers[key];
+  m.className="msg";
+  m.textContent=(on?"Marked ":"Unmarked ")+name+" as a long driver."+((sel&&!isOpen(sel))?" The teams for this date are already drawn, so this applies to the next draw.":"");
+  render();renderPlayers();
 }
 async function loadTeamsFor(d){
   if(!d||isOpen(d))return;
@@ -355,6 +412,9 @@ function render(){
     var li=document.createElement("li");
     var n=document.createElement("span");n.className="num";n.textContent=i+1;
     var w=document.createElement("div");w.className="who";w.textContent=r.name+(mine[r.id]?" (you)":"");
+    if(isOrganizer){
+      w.appendChild(ldControls(r.name));
+    }
     li.appendChild(n);li.appendChild(w);
     if(isOrganizer){
       var x=document.createElement("button");x.className="danger";x.textContent="Remove";
@@ -424,6 +484,8 @@ function render(){
   show($("orgOut"),isOrganizer);
   if(isOrganizer)show($("orgForm"),false);
   show($("datesCard"),isOrganizer);
+  show($("ldHint"),isOrganizer);
+  show($("ldHint2"),isOrganizer);
   var dl=$("dateList");dl.textContent="";
   if(isOrganizer){
     DATES.forEach(function(d,i){
@@ -456,6 +518,7 @@ async function load(){
   var ids=await sb.rpc("my_signup_ids",{p_token:token()});
   mine={};
   if(!ids.error&&Array.isArray(ids.data))ids.data.forEach(function(x){mine[x]=true});
+  if(isOrganizer)await loadLongDrivers();
   await loadTeamsFor(sel);
   render();
   if(!$("viewPlayers").classList.contains("hidden"))loadPlayers();
@@ -587,7 +650,7 @@ $("signIn").onclick=async function(){
   $("oPass").value="";
 };
 $("signOut").onclick=function(){sb.auth.signOut()};
-sb.auth.onAuthStateChange(function(_e,session){isOrganizer=!!session;render()});
+sb.auth.onAuthStateChange(function(_e,session){isOrganizer=!!session;render();renderPlayers();if(isOrganizer)loadLongDrivers().then(function(){render();renderPlayers()});else longDrivers={}});
 
 load();
 setInterval(load,30000);
