@@ -83,7 +83,10 @@ button:disabled{opacity:.45;cursor:default}
 .who{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:600;font-size:1.08rem}
 .who small{display:block;font-weight:400;color:var(--mute);font-size:.88rem}
 .ldbox{display:flex;align-items:center;gap:8px;margin:2px 0 0;padding:6px 0;font-size:.9rem;font-weight:400;color:var(--mute);cursor:pointer}
+.opt{font-weight:400;color:var(--mute)}
 .ldwrap{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.hcbox{display:flex;align-items:center;gap:8px;font-size:.9rem;font-weight:400;color:var(--mute)}
+.hcbox input{width:72px;height:34px;margin:0;padding:0 8px;font-size:.9rem}
 .ldrank{width:auto;min-width:0;height:34px;padding:0 28px 0 10px;margin:0;font-size:.9rem}
 .ldbox input{width:20px;height:20px;margin:0;padding:0;border:0;box-shadow:none;accent-color:var(--ink);cursor:pointer}
 .ldbox input:focus-visible{outline:2px solid var(--ink);outline-offset:2px;box-shadow:none}
@@ -153,6 +156,11 @@ footer .card{border-top:0;padding:0;margin-top:12px}
     <div id="formFields">
     <label for="name">Your name</label>
     <input id="name" maxlength="60" autocomplete="name">
+    <div id="hcpWrap">
+      <label for="hcp">Handicap Index <span class="opt">(first time only)</span></label>
+      <input id="hcp" inputmode="decimal" maxlength="5" autocomplete="off" placeholder="e.g. 12.4">
+      <div class="msg">Enter it once and we’ll remember it. A plus handicap goes in like +1.2. No handicap? Leave it blank.</div>
+    </div>
     <div id="pwWrap">
       <label for="pw">League password</label>
       <input id="pw" type="password" autocomplete="off">
@@ -176,7 +184,7 @@ footer .card{border-top:0;padding:0;margin-top:12px}
       <h2 style="margin:0"><span id="rosterTitle">Roster</span> <span id="count" class="tag">0</span></h2>
       <button class="ghost" id="copy">Copy list</button>
     </div>
-    <p id="ldHint" class="note hidden" style="margin:8px 0 0">Organizer: tick “Long driver” under a name, then pick a rank (1 = longest). The draw spreads long drivers across the teams, and if there are more of them than teams the lowest ranked double up.</p>
+    <p id="ldHint" class="note hidden" style="margin:8px 0 0">Organizer: tick “Long driver” and pick a rank (1 = longest), and enter a handicap. Players never see either. The draw spreads long drivers across the teams, then evens out the average handicap.</p>
     <ul id="roster" class="roster" style="margin-top:8px"></ul>
     <p id="empty" class="empty" style="margin-top:8px">No one has signed up for this date yet. Be the first!</p>
     <div id="rosterMsg" class="msg" role="status"></div>
@@ -205,7 +213,7 @@ footer .card{border-top:0;padding:0;margin-top:12px}
         <span id="playerCount" class="tag">0 players</span>
       </div>
       <p class="note" style="margin-top:8px">Everyone who has signed up for any Monday. A night counts as played once the teams for that Monday have been drawn.</p>
-      <p id="ldHint2" class="note hidden">Organizer: tick “Long driver” under a name, then pick a rank (1 = longest). The draw spreads long drivers across the teams, and if there are more of them than teams the lowest ranked double up.</p>
+      <p id="ldHint2" class="note hidden">Organizer: tick “Long driver” and pick a rank (1 = longest), and enter a handicap. Players never see either. The draw spreads long drivers across the teams, then evens out the average handicap.</p>
       <div class="cols"><span>Player</span><span>Nights played</span></div>
       <ul id="playerList" class="roster players"></ul>
       <p id="playersEmpty" class="empty hidden">No one has signed up yet. Names appear here as soon as they join a Monday.</p>
@@ -269,7 +277,7 @@ function when(s,long){
   var p=s.split("-"),d=new Date(+p[0],+p[1]-1,+p[2]);
   return d.toLocaleDateString(undefined,long?{weekday:"long",month:"long",day:"numeric"}:{month:"short",day:"numeric"});
 }
-var DATES=[],sel=null,rows=[],mine={},isOrganizer=false,datesLoaded=false,cutoffs={},teams={},allPlayers=[],longDrivers={};
+var DATES=[],sel=null,rows=[],mine={},isOrganizer=false,datesLoaded=false,cutoffs={},teams={},allPlayers=[],longDrivers={},handicaps={};
 
 /* The draw: signups close and teams are drawn one hour before play.
    The database enforces this; the page only reflects it. */
@@ -319,6 +327,9 @@ async function loadLongDrivers(){
   var r=await sb.from("long_drivers").select("name_key,rank");
   longDrivers={};
   if(!r.error)(r.data||[]).forEach(function(x){longDrivers[x.name_key]={rank:x.rank||null}});
+  var hr=await sb.from("player_handicaps").select("name_key,handicap");
+  handicaps={};
+  if(!hr.error)(hr.data||[]).forEach(function(x){handicaps[x.name_key]=Number(x.handicap)});
 }
 function ldControls(name){
   var key=normKey(name),cur=longDrivers[key];
@@ -336,7 +347,32 @@ function ldControls(name){
     sel2.onchange=function(){setLongRank(name,sel2.value?parseInt(sel2.value,10):null)};
     wrap.appendChild(sel2);
   }
+  var hl=document.createElement("label");hl.className="hcbox";
+  hl.appendChild(document.createTextNode("Handicap"));
+  var hi=document.createElement("input");hi.type="number";hi.step="0.1";hi.min="-10";hi.max="54";hi.inputMode="decimal";
+  hi.placeholder="–";hi.setAttribute("aria-label","Handicap for "+name);
+  if(handicaps[key]!==undefined)hi.value=handicaps[key];
+  hi.onchange=function(){saveHandicap(name,hi.value)};
+  hl.appendChild(hi);wrap.appendChild(hl);
   return wrap;
+}
+async function saveHandicap(name,raw){
+  var key=normKey(name),m=$("viewPlayers").classList.contains("hidden")?$("rosterMsg"):$("playersMsg");
+  var v=String(raw).trim(),res;
+  if(v===""){res=await sb.from("player_handicaps").delete().eq("name_key",key)}
+  else{
+    var num=parseFloat(v);
+    if(isNaN(num)||num<-10||num>54){m.className="msg err";m.textContent="Enter a handicap between -10 and 54, or leave it blank.";return}
+    num=Math.round(num*10)/10;
+    res=await sb.from("player_handicaps").upsert({name_key:key,handicap:num},{onConflict:"name_key"});
+    v=num;
+  }
+  if(res.error){
+    m.className="msg err";m.textContent="Couldn’t save that handicap. Make sure you’re signed in as the organizer and have run the latest supabase.sql.";
+    await loadLongDrivers();render();renderPlayers();return;
+  }
+  if(v==="")delete handicaps[key];else handicaps[key]=v;
+  m.className="msg";m.textContent=(v===""?"Cleared the handicap for ":"Saved "+name+"’s handicap ("+v+")")+(v===""?name:"")+".";
 }
 async function setLongRank(name,rank){
   var key=normKey(name),m=$("viewPlayers").classList.contains("hidden")?$("rosterMsg"):$("playersMsg");
@@ -367,6 +403,7 @@ async function loadTeamsFor(d){
   if(!tr.error&&Array.isArray(tr.data))teams[d]=tr.data;
 }
 
+function hcpDone(set){try{if(set)localStorage.setItem("golf-hcp","1");return localStorage.getItem("golf-hcp")==="1"}catch(e){return false}}
 function norm(s){return String(s||"").trim().toLowerCase()}
 function myName(){try{return localStorage.getItem("golf-name")||""}catch(e){return ""}}
 function rememberName(n){try{localStorage.setItem("golf-name",n)}catch(e){}}
@@ -532,6 +569,12 @@ async function signUp(dates){
   var name=$("name").value.trim().replace(/\s+/g," ");
   var msg=$("formMsg");msg.className="msg";msg.textContent="";
   if(!name){msg.className="msg err";msg.textContent="Please enter your name.";return}
+  var hval=null,hraw=$("hcp").value.trim();
+  if(hraw!==""&&!$("hcpWrap").classList.contains("hidden")){
+    var plus=hraw.charAt(0)==="+",num=Number(hraw.replace(/^\+/,"").replace(",","."));
+    if(!isFinite(num)||num<0||num>(plus?10:54)){msg.className="msg err";msg.textContent="Enter your Handicap Index like 12.4, or +1.2 for a plus handicap. Leave it blank if you don’t have one.";return}
+    hval=Math.round((plus?-num:num)*10)/10;
+  }
   dates=dates.filter(isOpen);
   if(!dates.length){msg.className="msg err";msg.textContent="Signups for this date are closed. Teams are drawn an hour before play.";return}
   var missing=dates.filter(function(d){return !playersFor(d).some(function(r){return norm(r.name)===norm(name)})});
@@ -539,7 +582,7 @@ async function signUp(dates){
   var pw=$("pw").value.trim()||savedPw();
   if(!pw){msg.className="msg err";msg.textContent="Please enter the league password.";show($("pwWrap"),true);return}
   $("save").disabled=true;$("all").disabled=true;
-  var res=await sb.rpc("join_league",{p_dates:missing,p_name:name,p_token:token(),p_password:pw});
+  var res=await sb.rpc("join_league",{p_dates:missing,p_name:name,p_token:token(),p_password:pw,p_handicap:hval});
   $("save").disabled=false;$("all").disabled=false;
   if(res.error){
     msg.className="msg err";
@@ -558,6 +601,7 @@ async function signUp(dates){
   }
   rememberPw(pw);show($("pwWrap"),false);
   rememberName(name);
+  if(hval!==null){hcpDone(true);show($("hcpWrap"),false)}
   msg.textContent=missing.length>1?"You’re in for "+missing.length+" dates!":"You’re in for "+when(missing[0],true)+"!";
   await load();
 }
@@ -654,7 +698,8 @@ $("signIn").onclick=async function(){
   $("oPass").value="";
 };
 $("signOut").onclick=function(){sb.auth.signOut()};
-sb.auth.onAuthStateChange(function(_e,session){isOrganizer=!!session;render();renderPlayers();if(isOrganizer)loadLongDrivers().then(function(){render();renderPlayers()});else longDrivers={}});
+show($("hcpWrap"),!hcpDone());
+sb.auth.onAuthStateChange(function(_e,session){isOrganizer=!!session;render();renderPlayers();if(isOrganizer)loadLongDrivers().then(function(){render();renderPlayers()});else{longDrivers={};handicaps={}}});
 
 load();
 setInterval(load,30000);
