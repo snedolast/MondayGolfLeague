@@ -83,6 +83,12 @@ button:disabled{opacity:.45;cursor:default}
 .who{flex:1;min-width:0;overflow-wrap:anywhere;font-weight:600;font-size:1.08rem}
 .who small{display:block;font-weight:400;color:var(--mute);font-size:.88rem}
 .ldbox{display:flex;align-items:center;gap:8px;margin:2px 0 0;padding:6px 0;font-size:.9rem;font-weight:400;color:var(--mute);cursor:pointer}
+.preview{margin-top:18px;padding-top:14px;border-top:1px dashed rgba(244,196,48,.5)}
+.pvnote{margin:0 0 10px;font-size:.9rem;color:rgba(255,255,255,.75)}
+.pvbtn{background:transparent;color:var(--tee);border:2px solid var(--tee);border-radius:6px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer;margin:0 0 14px}
+.pvbtn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.preview .team small{opacity:.7;font-weight:400}
+.preview .team b .pvavg{font-size:.9rem;color:var(--on-turf);opacity:.85}
 .opt{font-weight:400;color:var(--mute)}
 .ldwrap{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .hcbox{display:flex;align-items:center;gap:8px;font-size:.9rem;font-weight:400;color:var(--mute)}
@@ -277,7 +283,7 @@ function when(s,long){
   var p=s.split("-"),d=new Date(+p[0],+p[1]-1,+p[2]);
   return d.toLocaleDateString(undefined,long?{weekday:"long",month:"long",day:"numeric"}:{month:"short",day:"numeric"});
 }
-var DATES=[],sel=null,rows=[],mine={},isOrganizer=false,datesLoaded=false,cutoffs={},teams={},allPlayers=[],longDrivers={},handicaps={};
+var DATES=[],sel=null,rows=[],mine={},isOrganizer=false,datesLoaded=false,cutoffs={},teams={},allPlayers=[],longDrivers={},handicaps={},previews={};
 
 /* The draw: signups close and teams are drawn one hour before play.
    The database enforces this; the page only reflects it. */
@@ -397,6 +403,13 @@ async function toggleLongDriver(name,on){
   m.textContent=(on?"Marked ":"Unmarked ")+name+" as a long driver."+((sel&&!isOpen(sel))?" The teams for this date are already drawn, so this applies to the next draw.":"");
   render();renderPlayers();
 }
+async function previewDraw(d){
+  var r=await sb.rpc("preview_draw",{p_date:d});
+  var at=new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
+  if(r.error)previews[d]={error:"Couldn’t run the preview. Make sure you’re signed in as the organizer and have run the latest supabase.sql."};
+  else previews[d]={at:at,rows:r.data||[]};
+  render();
+}
 async function loadTeamsFor(d){
   if(!d||isOpen(d))return;
   var tr=await sb.rpc("get_teams",{p_date:d});
@@ -479,6 +492,39 @@ function render(){
       var sb2=document.createElement("p");sb2.textContent="A blind draw: everyone is shuffled at random into teams of 3 or 4. Signups close at the same time.";
       var cd=document.createElement("div");cd.className="countdown";cd.textContent="Signups close in "+until(cutoffs[sel].at-new Date());
       ts.appendChild(rv);ts.appendChild(sb2);ts.appendChild(cd);tb.appendChild(ts);
+      if(isOrganizer){
+        var pv=document.createElement("div");pv.className="preview";
+        var pn=document.createElement("p");pn.className="pvnote";
+        pn.textContent="Organizer only. Shows a sample draw from the current signups, with your long drivers and handicaps. Nothing is saved, and the real draw is a fresh shuffle.";
+        pv.appendChild(pn);
+        var pb=document.createElement("button");pb.className="pvbtn";pb.textContent=previews[sel]?"Preview again":"Preview draw";
+        pb.onclick=function(){previewDraw(sel)};pv.appendChild(pb);
+        var pr=previews[sel];
+        if(pr){
+          if(pr.error){var pe=document.createElement("p");pe.className="pvnote";pe.textContent=pr.error;pv.appendChild(pe)}
+          else{
+            var pt=document.createElement("p");pt.className="pvnote";pt.textContent="Sample from "+pr.at+(pr.rows.length?"":": no one has signed up yet.");pv.appendChild(pt);
+            var gs={},od=[];
+            pr.rows.forEach(function(t){if(!gs[t.team_no]){gs[t.team_no]=[];od.push(t.team_no)}gs[t.team_no].push(t)});
+            od.forEach(function(no){
+              var hs=gs[no].filter(function(t){return t.handicap!==null&&t.handicap!==undefined}).map(function(t){return Number(t.handicap)});
+              var avg=hs.length?(hs.reduce(function(a,b){return a+b},0)/hs.length).toFixed(1):"–";
+              var box=document.createElement("div");box.className="team";
+              var hd=document.createElement("b");hd.textContent="Team "+no;var ha=document.createElement("small");ha.className="pvavg";ha.textContent=" average handicap "+avg;hd.appendChild(ha);box.appendChild(hd);
+              gs[no].forEach(function(t){
+                var line=document.createElement("div");line.textContent=t.name;
+                var bits=[];
+                if(t.handicap!==null&&t.handicap!==undefined)bits.push("handicap "+Number(t.handicap));
+                if(t.is_long_driver)bits.push(t.ld_rank?"long driver #"+t.ld_rank:"long driver");
+                if(bits.length){var sm=document.createElement("small");sm.textContent=" "+bits.join(", ");line.appendChild(sm)}
+                box.appendChild(line);
+              });
+              pv.appendChild(box);
+            });
+          }
+        }
+        tb.appendChild(pv);
+      }
     }else{
       var tl=teams[sel]||[];
       if(!tl.length){
@@ -699,7 +745,7 @@ $("signIn").onclick=async function(){
 };
 $("signOut").onclick=function(){sb.auth.signOut()};
 show($("hcpWrap"),!hcpDone());
-sb.auth.onAuthStateChange(function(_e,session){isOrganizer=!!session;render();renderPlayers();if(isOrganizer)loadLongDrivers().then(function(){render();renderPlayers()});else{longDrivers={};handicaps={}}});
+sb.auth.onAuthStateChange(function(_e,session){isOrganizer=!!session;render();renderPlayers();if(isOrganizer)loadLongDrivers().then(function(){render();renderPlayers()});else{longDrivers={};handicaps={};previews={}}});
 
 load();
 setInterval(load,30000);
